@@ -29,6 +29,20 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { DubSegment } from './dub-session';
 import type { DubTranscriptProps } from './dub-transcript-props';
+import { DubLengthBudget, DubReviewMark } from './dub-review-controls';
+import { reviewScope } from './dub-review';
+import { useSpeakerLabel } from './dub-speaker-names';
+
+const solo = new WeakMap<readonly DubSegment[], boolean>();
+/** One speaker says every line, so naming it on each row tells the reader nothing. */
+function soloCast(segments: readonly DubSegment[]) {
+  let value = solo.get(segments);
+  if (value === undefined) {
+    value = new Set(segments.map((segment) => segment.speaker_id || '')).size <= 1;
+    solo.set(segments, value);
+  }
+  return value;
+}
 
 export function DubTranscriptRow({
   busy,
@@ -98,6 +112,12 @@ export function DubTranscriptRow({
   const translationError = getDubTranslationError(segment, code);
   const speechReady = readySpeechIds.has(segment.id);
   const issueSeverity = issueSeverities.get(segment.id);
+  const speakerName = useSpeakerLabel(session.jobId, segment.speaker_id || '');
+  // A one-speaker project on automatic voices shows the label only on the row in hand.
+  const quietLabel =
+    soloCast(session.segments) &&
+    (!segment.profile_id || segment.profile_id.startsWith('auto:')) &&
+    expandedSegmentId !== segment.id;
   return (
     <article
       data-dub-row-id={segment.id}
@@ -160,8 +180,14 @@ export function DubTranscriptRow({
                 expandedSegmentId === segment.id && 'rotate-180',
               )}
             />
-            <span className="truncate">
-              {segment.speaker_id || t('clone.voice_source')} &middot;{' '}
+            <span
+              className={cn(
+                'truncate',
+                quietLabel &&
+                  'opacity-0 transition-opacity group-hover/segment:opacity-100 group-focus-within/segment:opacity-100',
+              )}
+            >
+              {speakerName || t('clone.voice_source')} &middot;{' '}
               {profiles.data?.find((profile) => profile.id === segment.profile_id)?.name ||
                 (segment.profile_id?.startsWith('auto:') ? t('clone.auto') : segment.profile_id) ||
                 t('clone.auto')}
@@ -279,7 +305,12 @@ export function DubTranscriptRow({
               {t('dub.verify')}
             </span>
           )}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/segment:opacity-100 group-focus-within/segment:opacity-100">
+          <DubReviewMark
+            segment={segment}
+            scope={reviewScope(session.jobId, code)}
+            line={index + 1}
+          />
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/segment:opacity-100 group-focus-within/segment:opacity-100">
             <DubRowAudioActions
               busy={busy}
               code={code}
@@ -378,34 +409,37 @@ export function DubTranscriptRow({
           </p>
         )}
         {editingSegmentId === segment.id ? (
-          <textarea
-            dir="auto"
-            data-segment-id={segment.id}
-            aria-label={t('clone.text_label') + ' ' + (index + 1)}
-            rows={1}
-            autoFocus
-            className="min-h-8 max-h-32 w-full resize-y overflow-y-auto rounded-md border border-input bg-background/35 px-2 py-1 text-sm leading-5 outline-none transition-[background-color,border-color,box-shadow] [field-sizing:content] focus-visible:ring-2 focus-visible:ring-ring"
-            disabled={busy || Boolean(session.recovery)}
-            value={segment.text}
-            onBlur={() => setEditingSegmentId(null)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || isImeComposing(event)) return;
-              event.preventDefault();
-              const row = event.currentTarget.closest('[data-dub-row-id]');
-              setEditingSegmentId(null);
-              requestAnimationFrame(() =>
-                row?.querySelector<HTMLButtonElement>('button[data-segment-id]')?.focus(),
-              );
-            }}
-            onSelect={(event) =>
-              cursors.current.set(segment.id, event.currentTarget.selectionStart)
-            }
-            onChange={(event) => {
-              const text = event.target.value;
-              editDubCueText(segment.id, text);
-              livePreview.onEdit(segment, text);
-            }}
-          />
+          <>
+            <textarea
+              dir="auto"
+              data-segment-id={segment.id}
+              aria-label={t('clone.text_label') + ' ' + (index + 1)}
+              rows={1}
+              autoFocus
+              className="min-h-8 max-h-32 w-full resize-y overflow-y-auto rounded-md border border-input bg-background/35 px-2 py-1 text-sm leading-5 outline-none transition-[background-color,border-color,box-shadow] [field-sizing:content] focus-visible:ring-2 focus-visible:ring-ring"
+              disabled={busy || Boolean(session.recovery)}
+              value={segment.text}
+              onBlur={() => setEditingSegmentId(null)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || isImeComposing(event)) return;
+                event.preventDefault();
+                const row = event.currentTarget.closest('[data-dub-row-id]');
+                setEditingSegmentId(null);
+                requestAnimationFrame(() =>
+                  row?.querySelector<HTMLButtonElement>('button[data-segment-id]')?.focus(),
+                );
+              }}
+              onSelect={(event) =>
+                cursors.current.set(segment.id, event.currentTarget.selectionStart)
+              }
+              onChange={(event) => {
+                const text = event.target.value;
+                editDubCueText(segment.id, text);
+                livePreview.onEdit(segment, text);
+              }}
+            />
+            <DubLengthBudget segment={segment} segments={session.segments} code={code} />
+          </>
         ) : (
           <button
             type="button"
